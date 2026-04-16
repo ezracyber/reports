@@ -26,6 +26,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 from typing import Optional
 
 from sqlalchemy.orm import Session
@@ -43,7 +44,11 @@ from pipeline.core.dimension_keys import (
     build_dimensions,
     canonicalise_key,
 )
-from pipeline.core.region_detector import detect_regional_table, normalise_region_name
+from pipeline.core.region_detector import (
+    RegionMatchType,
+    detect_regional_table,
+    normalise_region_name,
+)
 from pipeline.core.text_utils import (
     clean_numeric,
     clean_text,
@@ -58,6 +63,13 @@ from pipeline.core.text_utils import (
 from pipeline.models import ConfidenceVerdict, PipelineType
 
 logger = logging.getLogger(__name__)
+
+# Persistent storage for extracted page images.
+# Resolved relative to this file's location: pipeline/extractors/ → project root → assets/
+_PROJECT_ROOT = os.path.normpath(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
+)
+REPORTS_ASSETS_DIR = os.path.join(_PROJECT_ROOT, "assets", "page_images")
 
 
 # ---------------------------------------------------------------------------
@@ -91,6 +103,12 @@ def run(pdf_path: str, session: Session) -> tuple[int, int]:
     tmp_dir = tempfile.mkdtemp(prefix="tcra_pages_")
     try:
         asset_paths = _run_pdftoppm(abs_path, tmp_dir)
+
+        # Move images from the temporary directory to persistent storage BEFORE
+        # calling write_report(). The temp dir is deleted in the finally block —
+        # if we stored the tmp paths in the DB they would point to deleted files.
+        persistent_paths = _persist_page_images(asset_paths, abs_path)
+
         datasets = _extract_datasets(text)
         title_en = _extract_report_title(text)
 
@@ -104,7 +122,7 @@ def run(pdf_path: str, session: Session) -> tuple[int, int]:
             file_path=abs_path,
             title_en=title_en,
             datasets=datasets,
-            asset_paths=asset_paths,
+            asset_paths=persistent_paths,
         )
 
         report_id, run_id = write_report(session, payload)
@@ -112,7 +130,40 @@ def run(pdf_path: str, session: Session) -> tuple[int, int]:
         return report_id, run_id
 
     finally:
+        # Only delete the temp dir — persistent_paths are safe in REPORTS_ASSETS_DIR.
         shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------
+# Asset persistence helpers
+# ---------------------------------------------------------------------------
+
+def _persist_page_images(tmp_paths: list[str], pdf_path: str) -> list[str]:
+    """Move page images from a temporary directory to permanent storage.
+
+    Creates a subdirectory under REPORTS_ASSETS_DIR named after the PDF basename
+    with a timestamp suffix to avoid collisions. Returns sorted list of new paths.
+
+    Args:
+        tmp_paths: Sorted list of page image paths in the temp directory.
+        pdf_path:  Source PDF path — used to derive the destination dir name.
+
+    Returns:
+        Sorted list of persistent image paths (same order as tmp_paths).
+    """
+    pdf_slug = os.path.splitext(os.path.basename(pdf_path))[0]
+    # Timestamp suffix prevents collision if the same PDF is reprocessed
+    dest_dir = os.path.join(REPORTS_ASSETS_DIR, f"{pdf_slug}_{int(time.time())}")
+    os.makedirs(dest_dir, exist_ok=True)
+
+    persistent: list[str] = []
+    for src in sorted(tmp_paths):
+        dst = os.path.join(dest_dir, os.path.basename(src))
+        shutil.move(src, dst)
+        persistent.append(dst)
+
+    logger.info("Persisted %d page images to %s", len(persistent), dest_dir)
+    return persistent
 
 
 # ---------------------------------------------------------------------------
@@ -258,7 +309,7 @@ def _build_dataset(
 
             # For region-as-header tables, inject the column's region into dims
             col_dims = dict(base_dims)
-            if region_match.match_type.value == "header_columns":
+            if region_match.match_type == RegionMatchType.header_columns:
                 r = normalise_region_name(h)
                 if r:
                     col_dims["region"] = r

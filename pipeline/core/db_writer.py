@@ -292,8 +292,14 @@ def write_report(
             _safe_msg = f"{type(exc).__name__}: {str(exc)[:200]}"
             run.error_message = _safe_msg[:2000]
             session.flush()
-        except Exception:
-            pass
+        except Exception as inner_exc:
+            # Best-effort: if the session is already invalid the flush above will fail.
+            # Log it so the root cause is still visible, but always re-raise the original.
+            import logging as _inner_log
+            _inner_log.getLogger(__name__).warning(
+                "Could not persist failed-run status for run #%s: %s",
+                getattr(run, "id", "?"), inner_exc,
+            )
         raise
 
 
@@ -361,5 +367,8 @@ def get_scraper_health(session: Session) -> dict:
             if last_success and last_success.started_at
             else None
         ),
-        "message": last_run.error_message or ("OK" if not is_error else "Last run failed."),
+        # Return a generic message — do NOT expose error_message (may contain
+        # internal exception text, SQL fragments, or partial data from SQLAlchemy).
+        # The full error is already logged server-side in write_report().
+        "message": "Last run failed." if is_error else "OK",
     }

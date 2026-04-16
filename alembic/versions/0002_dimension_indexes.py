@@ -42,16 +42,16 @@ def upgrade() -> None:
     # Double parentheses around the expression are required by PostgreSQL
     # to distinguish functional index from a column name.
     op.execute(
-        "CREATE INDEX ix_dp_dim_region ON datapoint ((dimensions->>'region'))"
+        "CREATE INDEX IF NOT EXISTS ix_dp_dim_region ON datapoint ((dimensions->>'region'))"
     )
     op.execute(
-        "CREATE INDEX ix_dp_dim_operator ON datapoint ((dimensions->>'operator'))"
+        "CREATE INDEX IF NOT EXISTS ix_dp_dim_operator ON datapoint ((dimensions->>'operator'))"
     )
     op.execute(
-        "CREATE INDEX ix_dp_dim_technology ON datapoint ((dimensions->>'technology'))"
+        "CREATE INDEX IF NOT EXISTS ix_dp_dim_technology ON datapoint ((dimensions->>'technology'))"
     )
     op.execute(
-        "CREATE INDEX ix_dp_dim_year ON datapoint ((dimensions->>'year'))"
+        "CREATE INDEX IF NOT EXISTS ix_dp_dim_year ON datapoint ((dimensions->>'year'))"
     )
 
 

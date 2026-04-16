@@ -134,14 +134,8 @@ def detect_columns(header_line: str) -> list[ColumnBoundary]:
 
     Returns a list of ColumnBoundary objects covering the full line width.
     """
-    # Find words and their positions
-    word_spans: list[tuple[int, int, str]] = []
-    for m in re.finditer(r'\S+(?:\s\S+)*', header_line):
-        # This matches runs of non-space chars possibly connected by single spaces
-        word_spans.append((m.start(), m.end(), m.group()))
-
-    # But we want to split on 2+ consecutive spaces
-    # Re-approach: split on 2+ spaces to find column groups
+    # Split on 2+ consecutive spaces to find column groups.
+    # Single spaces within a column header (e.g. "Dar es Salaam") are preserved.
     col_groups: list[tuple[int, int, str]] = []
     for m in re.finditer(r'\S.*?(?=\s{2,}|$)', header_line):
         col_groups.append((m.start(), m.end(), m.group().strip()))

@@ -168,14 +168,17 @@ class TableScorer:
                         if clean_numeric(cell) is not None:
                             numeric_cells += 1
             if total_cells > 0:
-                # Don't penalise first column (usually labels/region names)
-                label_cells = len(self.rows)
+                # Don't penalise dimension columns (region, operator, etc. — text values).
+                # Use actual dimension column count from the caller, not a fixed 1.
+                # Assumption: each dimension column contributes ~1 non-numeric cell per row.
+                n_dim_cols = max(1, len(self.dimension_keys_found))
+                label_cells = len(self.rows) * n_dim_cols
                 value_cells = max(0, total_cells - label_cells)
                 numeric_in_value_cols = max(0, numeric_cells - label_cells)
                 if value_cells > 0:
                     signals.numeric_density = numeric_in_value_cols / value_cells
                 else:
-                    signals.numeric_density = 0.5   # can't tell
+                    signals.numeric_density = 0.5   # can't tell — no value columns detected
 
         # --- column_alignment ---
         if self.rows and self.n_columns > 0:
