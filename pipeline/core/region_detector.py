@@ -58,10 +58,16 @@ TANZANIA_REGIONS: list[str] = [
     "Kusini Unguja",         # South Zanzibar
 ]
 
-assert len(TANZANIA_REGIONS) == 31, f"Expected 31 regions, got {len(TANZANIA_REGIONS)}"
+# Guard: use explicit raise (not assert) so -O flag doesn't suppress it.
+if len(TANZANIA_REGIONS) != 31:
+    raise ValueError(
+        f"TANZANIA_REGIONS must contain exactly 31 regions, got {len(TANZANIA_REGIONS)}. "
+        "Update the list in pipeline/core/region_detector.py."
+    )
 
-# Pre-build lowercase lookup for fast matching
-_REGIONS_LOWER: set[str] = {r.lower() for r in TANZANIA_REGIONS}
+# Pre-build lowercase → canonical lookup for fast matching.
+# dict[lower_name, canonical_name] is O(1) vs the previous O(n) linear scan.
+_REGIONS_LOWER: dict[str, str] = {r.lower(): r for r in TANZANIA_REGIONS}
 
 # Build a regex that matches any region name (case-insensitive, word boundaries)
 _REGION_PATTERN = re.compile(
@@ -71,6 +77,18 @@ _REGION_PATTERN = re.compile(
 
 # Minimum regions found to classify a header/column as "regional breakdown"
 MIN_REGIONS_FOR_MATCH = 3
+
+# Common abbreviations and alternate spellings found in TCRA PDFs.
+# Defined at module level (not per-call) to avoid re-allocation on every invocation.
+_REGION_ALIASES: dict[str, str] = {
+    "dsm":           "Dar es Salaam",
+    "dar":           "Dar es Salaam",
+    "dar es salaam": "Dar es Salaam",
+    "coast":         "Pwani",
+    "mji mkuu":      "Dodoma",
+    "mwanza city":   "Mwanza",
+    "arusha city":   "Arusha",
+}
 
 
 # ---------------------------------------------------------------------------
@@ -115,12 +133,12 @@ def find_regions_in_text(text: str) -> list[str]:
 
 
 def _canonical_region(name: str) -> Optional[str]:
-    """Return the canonical casing for a matched region name, or None."""
-    lower = name.lower().strip()
-    for region in TANZANIA_REGIONS:
-        if region.lower() == lower:
-            return region
-    return None
+    """Return the canonical casing for a matched region name, or None.
+
+    Uses the pre-built _REGIONS_LOWER dict for O(1) lookup instead of
+    a linear scan over TANZANIA_REGIONS.
+    """
+    return _REGIONS_LOWER.get(name.lower().strip())
 
 
 def detect_regional_table(
@@ -147,6 +165,8 @@ def detect_regional_table(
     # --- Pattern 1: regions as column headers ---
     header_regions = find_regions_in_text(header_line)
     if len(header_regions) >= min_matches:
+        # Scale: >= 1/5 of all regions in the header → full confidence.
+        # Multiplier of 5 calibrated against TCRA quarterly statistics tables.
         confidence = min(1.0, len(header_regions) / len(TANZANIA_REGIONS) * 5)
         return RegionMatch(
             match_type=RegionMatchType.header_columns,
@@ -156,26 +176,23 @@ def detect_regional_table(
 
     # --- Pattern 2: regions as row labels (first column) ---
     if data_rows:
-        label_regions: list[str] = []
-        for row in data_rows:
-            if row:
-                cell_regions = find_regions_in_text(row[0])
-                label_regions.extend(cell_regions)
+        # Single pass: collect per-row matches and build deduped list simultaneously.
+        row_matches: list[list[str]] = [
+            find_regions_in_text(row[0]) if row else []
+            for row in data_rows
+        ]
 
-        # Deduplicate
         seen: set[str] = set()
         unique_label_regions: list[str] = []
-        for r in label_regions:
-            if r not in seen:
-                seen.add(r)
-                unique_label_regions.append(r)
+        for matches in row_matches:
+            for r in matches:
+                if r not in seen:
+                    seen.add(r)
+                    unique_label_regions.append(r)
 
         if len(unique_label_regions) >= min_matches:
             # Coverage: what fraction of rows have a recognised region label?
-            rows_with_region = sum(
-                1 for row in data_rows
-                if row and find_regions_in_text(row[0])
-            )
+            rows_with_region = sum(1 for m in row_matches if m)
             confidence = rows_with_region / len(data_rows) if data_rows else 0.0
             return RegionMatch(
                 match_type=RegionMatchType.label_column,
@@ -206,18 +223,9 @@ def normalise_region_name(name: str) -> str:
         "Mji Mkuu" → "Dodoma"   (capital city reference sometimes used)
         "Coast" → "Pwani"
     """
-    aliases: dict[str, str] = {
-        "dsm":          "Dar es Salaam",
-        "dar":          "Dar es Salaam",
-        "dar es salaam": "Dar es Salaam",
-        "coast":        "Pwani",
-        "mji mkuu":     "Dodoma",
-        "mwanza city":  "Mwanza",
-        "arusha city":  "Arusha",
-    }
     lower = name.strip().lower()
-    if lower in aliases:
-        return aliases[lower]
+    if lower in _REGION_ALIASES:
+        return _REGION_ALIASES[lower]
 
     canonical = _canonical_region(name)
     return canonical if canonical else name

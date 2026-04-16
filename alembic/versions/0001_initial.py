@@ -226,6 +226,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_index("ix_admin_action_log_dataset_id", table_name="admin_action_log")
     op.drop_table("admin_action_log")
     op.drop_index("ix_pipeline_run_report_id", table_name="pipeline_run")
     op.drop_table("pipeline_run")

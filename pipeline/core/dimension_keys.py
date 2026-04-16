@@ -16,7 +16,12 @@ Usage:
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+from pipeline.core.region_detector import normalise_region_name
+
+logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -85,7 +90,6 @@ _ALIASES: dict[str, str] = {
     # Operator variants
     "operators":        "operator",
     "telecom":          "operator",
-    "network":          "operator",
     "network_operator": "operator",
     "mnos":             "operator",
     "mno":              "operator",
@@ -122,6 +126,10 @@ _ALIASES: dict[str, str] = {
     "license_type":     "licence_type",
 }
 
+# Keys that receive Title Case normalisation (operator names, provider names).
+# Defined as a set so callers can check membership without re-typing the list.
+OPERATOR_LIKE_KEYS: frozenset[str] = frozenset({"operator", "provider", "licensee", "isp"})
+
 
 # ---------------------------------------------------------------------------
 # Core functions
@@ -132,12 +140,15 @@ def canonicalise_key(raw_key: str) -> str:
 
     Steps:
     1. Strip and lowercase.
-    2. Replace spaces/hyphens with underscores.
-    3. Check alias map.
+    2. Replace spaces/hyphens/slashes with underscores.
+    3. Check alias map (exact match only — no fuzzy/substring matching).
     4. Check ALLOWED_KEYS directly.
     5. If not found, return the cleaned key as-is (caller may validate later).
 
     Does NOT raise — use validate_dimensions() for strict validation.
+    Does NOT use fuzzy/substring matching to avoid false positives
+    (e.g. a raw header "network_type" should stay "network_type", not
+    be swallowed by the "network" → "operator" alias).
     """
     cleaned = (
         raw_key
@@ -157,11 +168,8 @@ def canonicalise_key(raw_key: str) -> str:
     if cleaned in ALLOWED_KEYS:
         return cleaned
 
-    # Try partial alias match (e.g. "network_operators" → check aliases)
-    for alias, canonical in _ALIASES.items():
-        if alias in cleaned or cleaned in alias:
-            return canonical
-
+    # No match found — return cleaned key as-is.
+    # build_dimensions() will filter it out; validate_dimensions() will warn.
     return cleaned
 
 
@@ -182,44 +190,46 @@ def canonicalise_value(key: str, value: str) -> str:
     v = value.strip()
 
     if key == "region":
-        from pipeline.core.region_detector import normalise_region_name
         return normalise_region_name(v)
 
     if key == "technology":
         return _normalise_technology(v)
 
-    if key in ("operator", "provider", "licensee", "isp"):
+    if key in OPERATOR_LIKE_KEYS:
         return v.title()
 
     return v.lower()
 
 
+# Pre-built at module level — avoids per-call dict allocation in hot path.
+_TECHNOLOGY_ALIASES: dict[str, str] = {
+    "2G": "2G",
+    "GSM": "2G",
+    "3G": "3G",
+    "WCDMA": "3G",
+    "UMTS": "3G",
+    "HSPA": "3G",
+    "HSPA+": "3G",
+    "4G": "4G",
+    "LTE": "4G",
+    "LTE-A": "4G",
+    "5G": "5G",
+    "NR": "5G",
+    "FTTH": "FTTH",
+    "FTTB": "FTTB",
+    "FTTX": "FTTx",
+    "WIMAX": "WiMAX",
+    "WIFI": "WiFi",
+    "WI-FI": "WiFi",
+    "SATELLITE": "Satellite",
+    "VSAT": "VSAT",
+}
+
+
 def _normalise_technology(value: str) -> str:
     """Normalise technology/generation strings to canonical short form."""
     v = value.strip().upper()
-    aliases: dict[str, str] = {
-        "2G": "2G",
-        "GSM": "2G",
-        "3G": "3G",
-        "WCDMA": "3G",
-        "UMTS": "3G",
-        "HSPA": "3G",
-        "HSPA+": "3G",
-        "4G": "4G",
-        "LTE": "4G",
-        "LTE-A": "4G",
-        "5G": "5G",
-        "NR": "5G",
-        "FTTH": "FTTH",
-        "FTTB": "FTTB",
-        "FTTX": "FTTx",
-        "WIMAX": "WiMAX",
-        "WIFI": "WiFi",
-        "WI-FI": "WiFi",
-        "SATELLITE": "Satellite",
-        "VSAT": "VSAT",
-    }
-    return aliases.get(v, value.strip())
+    return _TECHNOLOGY_ALIASES.get(v, value.strip())
 
 
 def validate_dimensions(dimensions: dict[str, Any], strict: bool = False) -> list[str]:
@@ -249,8 +259,10 @@ def validate_dimensions(dimensions: dict[str, Any], strict: bool = False) -> lis
 def build_dimensions(raw: dict[str, str]) -> dict[str, str]:
     """Build a clean dimensions dict from raw {header: cell_value} pairs.
 
-    Canonicalises keys and values. Skips empty values and unknown keys
-    that don't match any alias (logged as warnings rather than errors).
+    Canonicalises keys and values. Skips empty values. Keys that do not
+    resolve to a known ALLOWED_KEY are logged at DEBUG level and dropped —
+    check logs when developing against new PDF layouts to discover headers
+    that should be added to ALLOWED_KEYS or _ALIASES.
 
     Returns a clean dict ready for insertion into datapoint.dimensions.
     """
@@ -260,7 +272,13 @@ def build_dimensions(raw: dict[str, str]) -> dict[str, str]:
             continue
         key = canonicalise_key(raw_key)
         if key not in ALLOWED_KEYS:
-            # Not a recognised dimension — skip it (don't pollute JSONB)
+            # Not a recognised dimension — skip it (don't pollute JSONB).
+            # Log at DEBUG so pipeline operators can discover new headers.
+            logger.debug(
+                "build_dimensions: dropping unrecognised key %r (raw: %r) — "
+                "add to ALLOWED_KEYS or _ALIASES if this is a real dimension",
+                key, raw_key,
+            )
             continue
         value = canonicalise_value(key, raw_value)
         if value:

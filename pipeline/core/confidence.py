@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from pipeline.models import ConfidenceVerdict, PipelineType
+from pipeline.core.text_utils import clean_numeric
 
 
 # ---------------------------------------------------------------------------
@@ -104,7 +105,13 @@ _WEIGHTS: dict[str, float] = {
     "stats_page_signal": 0.05,
 }
 
-assert abs(sum(_WEIGHTS.values()) - 1.0) < 1e-9, "Weights must sum to 1.0"
+# Guard: weights must sum to exactly 1.0 — use explicit raise, not assert,
+# so this is caught even when Python is run with -O (optimise flag).
+if abs(sum(_WEIGHTS.values()) - 1.0) >= 1e-9:
+    raise ValueError(
+        f"_WEIGHTS must sum to 1.0, got {sum(_WEIGHTS.values()):.10f}. "
+        "Fix the weights dict in pipeline/core/confidence.py."
+    )
 
 
 def compute_score(signals: ScoreSignals) -> float:
@@ -148,8 +155,6 @@ class TableScorer:
 
     def score(self) -> tuple[float, ConfidenceVerdict, ScoreSignals]:
         """Returns (score_0_100, verdict, signals)."""
-        from pipeline.core.text_utils import clean_numeric
-
         signals = ScoreSignals()
 
         # --- numeric_density ---
@@ -236,8 +241,6 @@ def row_confidence(cells: list[str], n_expected: int) -> float:
     - At least one non-empty cell
     - At least one parseable numeric (for data rows)
     """
-    from pipeline.core.text_utils import clean_numeric
-
     if not cells or all(c.strip() == "" for c in cells):
         return 0.0
 

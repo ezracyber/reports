@@ -31,3 +31,6 @@ htmlcov/
 pipeline/fixtures/*.pdf
 tests/fixtures/*.pdf
 
+
+# Alembic config (contains DB credentials)
+alembic.ini

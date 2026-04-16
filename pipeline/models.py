@@ -189,7 +189,8 @@ class Datapoint(Base):
         {"region": "dar es salaam", "operator": "vodacom", "technology": "4g"}
 
     Keys must be lowercase canonical strings (enforced by dimension_keys.py).
-    GIN index on `dimensions` makes WHERE dimensions->>'region' = '...' fast.
+    GIN index on `dimensions`. Use @> containment operator for index hits:
+    e.g. WHERE dimensions @> '{"region": "Arusha"}'::jsonb — the ->> operator does NOT use this index.
     btree index on `dataset_id` covers the most common join pattern.
     """
 
@@ -205,7 +206,7 @@ class Datapoint(Base):
     metric_value_raw: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     metric_unit: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
 
-    # GIN indexed — queried with ->>'key' = 'value'
+    # GIN indexed — use @> containment for index hits, not ->> equality
     dimensions: Mapped[Dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
 
     row_confidence: Mapped[Optional[float]] = mapped_column(Float, nullable=True)

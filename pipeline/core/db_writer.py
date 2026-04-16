@@ -149,7 +149,7 @@ def write_report(
     payload: WritePayload,
     *,
     check_duplicate: bool = True,
-) -> tuple[int, int]:
+) -> tuple[int, Optional[int]]:
     """Write a fully extracted report to the database in a single transaction.
 
     Creates:
@@ -193,7 +193,7 @@ def write_report(
                 .where(PipelineRun.report_id == existing.id)
                 .order_by(PipelineRun.id.desc())
             ).scalar_one_or_none()
-            return existing.id, (run.id if run else -1)
+            return existing.id, (run.id if run else None)
 
     # --- Create pipeline_run (status=running) ---
     run = PipelineRun(
@@ -284,7 +284,13 @@ def write_report(
         try:
             run.status = PipelineStatus.failed
             run.finished_at = datetime.now(tz=timezone.utc)
-            run.error_message = str(exc)[:2000]
+            # Store a sanitised summary — raw exception strings from SQLAlchemy/
+            # psycopg2 can contain SQL text, column names, or partial row data.
+            # Log the full exception server-side; persist only the type + short message.
+            import logging as _logging
+            _logging.getLogger(__name__).exception("Pipeline run #%s failed", run.id)
+            _safe_msg = f"{type(exc).__name__}: {str(exc)[:200]}"
+            run.error_message = _safe_msg[:2000]
             session.flush()
         except Exception:
             pass
