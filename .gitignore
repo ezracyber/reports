@@ -1,0 +1,33 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Env
+.env
+.env.*
+
+# Alembic
+# (keep alembic/versions tracked)
+
+# Pytest
+.pytest_cache/
+htmlcov/
+.coverage
+
+# OS
+.DS_Store
+*.swp
+
+# IDE
+.vscode/
+.idea/
+
+# Project
+pipeline/fixtures/*.pdf
+tests/fixtures/*.pdf
+
