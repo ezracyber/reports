@@ -10,6 +10,7 @@ build/
 # Env
 .env
 .env.*
+!.env.example
 
 # Alembic
 # (keep alembic/versions tracked)
@@ -31,3 +32,6 @@ htmlcov/
 pipeline/fixtures/*.pdf
 tests/fixtures/*.pdf
 
+
+# Alembic config (contains DB credentials)
+alembic.ini
