@@ -24,8 +24,8 @@ app = FastAPI(
     title="TCRA Open Data Portal API",
     description="Public API for Tanzania Communications Regulatory Authority statistics.",
     version="0.1.0",
-    docs_url="/api/explorer",
-    redoc_url="/api/reference",
+    docs_url="/api/reference",
+    redoc_url="/api/explorer",
 )
 
 # CORS: allow all origins so browser-based frontends can call this public API.
